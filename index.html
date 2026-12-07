@@ -105,6 +105,7 @@ const goldHigherCache=new Map();let goldHistory=null;
 function parseGoldBars(d,interval){if(d.symbol!=='XAUUSD'||d.interval!==interval||!Array.isArray(d.bars))throw Error('صيغة المصدر غير متوقعة');return d.bars.filter(b=>b.isOpen===false).map(b=>[Date.parse(b.openTime)/1000,Number(b.open),Number(b.high),Number(b.low),Number(b.close)]).sort((x,y)=>x[0]-y[0]);}
 // Cache unverified higher bars briefly only; a valid latest timestamp does not prove continuity.
 function higherGapSummary(bars,tf){const step=tf===5?900:3600,tail=(bars||[]).slice(-22),gaps=[];for(let i=1;i<tail.length;i++){const d=tail[i][0]-tail[i-1][0];if(d!==step)gaps.push(new Date((tail[i-1][0]+step)*1000).toISOString().slice(0,16)+'Z → '+new Date(tail[i][0]*1000).toISOString().slice(0,16)+'Z');}return gaps.slice(-3).join(' | ');}
+function goldHigherHint(m,tf){if(m?.higher!==null||!String(m?.reason||'').includes('شمعة مفقودة أثناء التداول'))return '';return tf===15?' • الحماية فعّالة: فجوة في بيانات الساعة. يمكن تجربة فريم 5 دقائق (تأكيد 15 دقيقة) دون ضمان ظهور إشارة. لم يتم تجاوز الحماية.':' • الحماية فعّالة: فجوة غير مؤكدة؛ لا إشارة حتى تكتمل البيانات.';}
 async function loadHigher(tf){const interval=tf===5?'15m':'1h',step=tf===5?900:3600,now=Math.floor(Date.now()/1000),expected=Math.floor(now/step)*step,c=goldHigherCache.get(interval);
  if(c&&c.expected===expected&&(c.verified||now-c.fetchedAt<10))return c.bars;
  const d=await get('https://biquote.io/api/XAUUSD/ohlc?interval='+interval+'&limit=120',6500),bars=parseGoldBars(d,interval);
@@ -123,7 +124,7 @@ async function goldCandles(){
   if(![e9,e21,r,vol].every(Number.isFinite)||vol<=0)throw Error('مؤشرات غير صالحة');
   const computeStart=performance.now();let m=model(a,tf,'XAU',higher),dir=m.dir;const computeMs=performance.now()-computeStart;updateHigherCache(tf,higher,m,end/1000);
   draw(cl,'gchart');goldEnd=end;goldRef={p,v:vol,dir,end,tf,r,e9,e21,m};goldHistory={a,higher,tf};
-  $('gstatus').textContent='biquote XAUUSD • آخر إغلاق '+tm(end)+' • '+a.length+' شمعة / '+(higher?.length||0)+' للفريم الأعلى ('+(tf===5?'15m':'1h')+') • تحميل وتحليل '+Math.round(performance.now()-started)+' ms إجمالي • المحرك '+computeMs.toFixed(1)+' ms • ليس سعر Exness'+(m.higher===null?' • فجوات المصدر (UTC، قد تشمل الإغلاق الطبيعي): '+(higherGapSummary(higher,tf)||'لا تظهر في آخر 22 شمعة مباشرة'):'');renderLive('XAU');
+  $('gstatus').textContent='biquote XAUUSD • آخر إغلاق '+tm(end)+' • '+a.length+' شمعة / '+(higher?.length||0)+' للفريم الأعلى ('+(tf===5?'15m':'1h')+') • تحميل وتحليل '+Math.round(performance.now()-started)+' ms إجمالي • المحرك '+computeMs.toFixed(1)+' ms • ليس سعر Exness'+(m.higher===null?' • فجوات المصدر (UTC، قد تشمل الإغلاق الطبيعي): '+(higherGapSummary(higher,tf)||'لا تظهر في آخر 22 شمعة مباشرة'):'')+goldHigherHint(m,tf);renderLive('XAU');
   if($('goldBT').closest('details').open)scheduleGoldBacktest();
  }catch(e){if(tf===Number($('gtf').value))goldWait('لا إشارة — تعذر التحقق من الشموع','biquote • '+e.message);}
 }
