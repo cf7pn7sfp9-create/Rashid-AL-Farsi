@@ -8,16 +8,19 @@ window.RashidEngine=(function(){
  function aggregate(a,tf){const step=tf*60,mult=tf===5?3:4,sz=step*mult,groups=new Map();for(const b of a){const k=Math.floor(b[0]/sz)*sz;if(!groups.has(k))groups.set(k,[]);groups.get(k).push(b)}return [...groups].filter(([k,b])=>b.length===mult&&b.every((x,i)=>x[0]===k+i*step)).map(([k,b])=>[k,b[0][1],Math.max(...b.map(x=>x[2])),Math.min(...b.map(x=>x[3])),b.at(-1)[4]])}
  // Regular gold session break (New York 17:00–18:00, weekend Friday 17:00–Sunday 18:00).
  // Holidays or unexpected gaps are not exempted. See ScoreCM published 28 Oct 2026 hours.
- const nyClock=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',hour:'2-digit',hourCycle:'h23'});
- function closedSlot(t){const p=Object.fromEntries(nyClock.formatToParts(new Date(t*1000)).map(x=>[x.type,x.value]));const h=Number(p.hour);return p.weekday==='Sat'||p.weekday==='Fri'&&h>=17||p.weekday==='Sun'&&h<18||h===17;}
- function continuous(a,step,allowSession=false){for(let i=1;i<a.length;i++){const d=a[i][0]-a[i-1][0];if(d===step)continue;if(!allowSession||d<=0||d%step||d>3*86400)return false;for(let t=a[i-1][0]+step;t<a[i][0];t+=step)if(!closedSlot(t))return false;}return true;}
+ // ScoreCM XAUUSD regular session: https://www.scorecm.com/en/insights/news/forex/updated-trading-hours-due-to-us-daylight-saving-time
+ // Calculate US DST in UTC rather than depending on mobile Intl formatting.
+ function usSummer(t){const y=new Date(t*1000).getUTCFullYear();const sunday=(m,n)=>1+(7-new Date(Date.UTC(y,m,1)).getUTCDay())%7+7*(n-1);return t>=Date.UTC(y,2,sunday(2,2),7)/1000&&t<Date.UTC(y,10,sunday(10,1),6)/1000;}
+ function closedSlot(t){const d=new Date(t*1000),day=d.getUTCDay(),h=d.getUTCHours(),close=usSummer(t)?21:22,open=close+1;return day===6||(day===5&&h>=close)||(day===0&&h<open)||(day>=1&&day<=4&&h===close);}
+ function firstGap(a,step,allowSession=false){for(let i=1;i<a.length;i++){const d=a[i][0]-a[i-1][0];if(d===step)continue;if(!allowSession||d<=0||d%step||d>3*86400)return a[i-1][0]+step;for(let t=a[i-1][0]+step;t<a[i][0];t+=step)if(!closedSlot(t))return t;}return null;}
+ function continuous(a,step,allowSession=false){return firstGap(a,step,allowSession)===null;}
  function higherCheck(bars,tf,cutoff){const step=tf===5?900:3600;
  if(!Array.isArray(bars))return {dir:null,why:'لم تصل شموع الفريم الأعلى'};
  const b=bars.filter(x=>x[0]+step<=cutoff);
  if(b.length<22)return {dir:null,why:'عدد الشموع المغلقة '+b.length+' / 22'};
  if(!b.every((x,i)=>x.slice(0,5).every(Number.isFinite)&&x.slice(1,5).every(v=>v>0)&&x[2]>=Math.max(x[1],x[3],x[4])&&x[3]<=Math.min(x[1],x[4])&&x[0]%step===0&&(!i||x[0]>b[i-1][0])))return {dir:null,why:'توقيت أو قيم شموع الفريم الأعلى غير صالحة'};
  if(cutoff-(b.at(-1)[0]+step)>=step)return {dir:null,why:'آخر شمعة للفريم الأعلى قديمة'};
- if(!continuous(b.slice(-22),step,true))return {dir:null,why:'فجوة غير مفسرة في آخر 22 شمعة للفريم الأعلى'};
+ const gap=firstGap(b.slice(-22),step,true);if(gap!==null)return {dir:null,why:'شمعة مفقودة أثناء التداول '+new Date(gap*1000).toISOString().slice(0,16)+' UTC'};
  const c=b.map(x=>x[4]);return {dir:sign(ema(c,9)-ema(c,21)),why:'مؤكد'};
  }
  function higherGold(bars,tf,cutoff){return higherCheck(bars,tf,cutoff).dir;}
@@ -72,5 +75,6 @@ window.RashidEngine=(function(){
  function selfTest(){let base=1700000100;const make=(d)=>Array.from({length:240},(_,i)=>{let c=100+d*i*.1+Math.sin(i*.65)*.4;return [base+i*300,c,c+.2,c-.2,c,0,10+i%3]});let up=analyze(make(1),5,'BTC'),down=analyze(make(-1),5,'BTC'),bad=make(1);bad[235][0]+=30;let gap=analyze(bad,5,'BTC'),gold=analyze(make(1),5,'XAU');return {up:up.score,down:down.score,upDirection:up.dir,downDirection:down.dir,gapBlocked:gap.dir===0&&gap.coverage===0,goldNoVolume:gold.coverage===80,btcVolume:up.coverage===100,finite:[up.atr,up.adx,up.score].every(Number.isFinite),insufficientBlocked:analyze([],5,'BTC').dir===0}}
  function sessionTest(){const start=Date.parse('2026-12-03T12:00:00Z')/1000,all=Array.from({length:96},(_,i)=>{let t=start+i*3600,c=100+i*.1;return [t,c,c+.2,c-.2,c]}).filter(b=>!closedSlot(b[0]));const cutoff=all.at(-1)[0]+3600,broken=all.filter((b,i)=>i!==all.length-3),future=all.concat([[cutoff,1000,1001,999,1000]]);return {weekendAllowed:higherGold(all,15,cutoff)===1,unexpectedGapBlocked:higherGold(broken,15,cutoff)===null,staleBlocked:higherGold(all,15,cutoff+3600)===null,futureExcluded:higherGold(future,15,cutoff)===higherGold(all,15,cutoff),missingBlocked:higherGold([],15,cutoff)===null};}
  function higherFallbackTest(){const start=Date.parse('2026-12-07T00:00:00Z')/1000,b=Array.from({length:26},(_,i)=>[start+i*900,100+i,101+i,99+i,100+i]),cutoff=start+26*900;const broken=b.filter((_,i)=>i!==20);return {directPreferred:chooseHigher(b,b,5,cutoff).source==='مباشر',fallbackAccepted:chooseHigher([],b,5,cutoff).dir===1,brokenBlocked:chooseHigher([],broken,5,cutoff).dir===null,staleBlocked:chooseHigher([],b,5,cutoff+900).dir===null,futureExcluded:chooseHigher([],b.concat([[cutoff,1,2,.5,1]]),5,cutoff).dir===1};}
- return {analyze,selfTest,sessionTest,goldGuardTest,higherFallbackTest};
+ function calendarTest(){const sec=s=>Date.parse(s)/1000;const f=sec('2026-12-04T21:00:00Z'),s=sec('2026-12-06T23:00:00Z');const summerF=sec('2026-07-03T20:00:00Z'),summerS=sec('2026-07-05T22:00:00Z');return {winterWeekend:continuous([[f],[s]],3600,true),summerWeekend:continuous([[summerF],[summerS]],3600,true),missingBeforeClose:!continuous([[f-3600],[s]],3600,true),missingAfterOpen:!continuous([[f],[s+3600]],3600,true),dailyBreak:continuous([[sec('2026-12-07T21:00:00Z')],[sec('2026-12-07T23:00:00Z')]],3600,true),weekdayGap:!continuous([[s],[s+7200]],3600,true),quarterHourWeekend:continuous([[f+2700],[s]],900,true)};}
+ return {analyze,selfTest,sessionTest,goldGuardTest,higherFallbackTest,calendarTest};
 })();
