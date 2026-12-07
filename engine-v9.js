@@ -40,8 +40,8 @@ window.RashidEngine=(function(){
    const down=make(-1),d=down.at(-1);d[3]=down.at(-2)[3]-.2;d[4]=down.at(-2)[4]+.05;
    const chop=make(0).map((x,i)=>[x[0],100,100.4,99.6,100+(i%2?.1:-.1)]);
    const gap=make(1);gap.at(-1)[0]+=300;
-   const future=a.concat([[a.at(-1)[0]+300,100,110,90,105]]);
-   return {trendPass:!base.reason,shockBlocked:goldGuard(shock,1,5).reason.includes('قفزة'),upSweepBlocked:goldGuard(sweep,1,5).reason.includes('اختراق'),downSweepBlocked:goldGuard(down,-1,5).reason.includes('اختراق'),chopBlocked:goldGuard(chop,1,5).reason.includes('الكفاءة'),reopenBlocked:goldGuard(gap,1,5).reopening,finite:Number.isFinite(base.er)&&Number.isFinite(base.shock),extensionBlocked:goldGuard(future,1,5).reason!==null};
+   const extended=make(1).map((x,i)=>{let c=100+i*.35;return [x[0],c,c+.18,c-.18,c]});
+   return {trendPass:!base.reason,shockBlocked:goldGuard(shock,1,5).reason.includes('قفزة'),upSweepBlocked:goldGuard(sweep,1,5).reason.includes('اختراق'),downSweepBlocked:goldGuard(down,-1,5).reason.includes('اختراق'),chopBlocked:goldGuard(chop,1,5).reason.includes('الكفاءة'),reopenBlocked:goldGuard(gap,1,5).reopening,finite:Number.isFinite(base.er)&&Number.isFinite(base.shock),extensionBlocked:goldGuard(extended,1,5).reason==='السعر ممتد بعيداً عن المتوسط؛ انتظار فرصة أفضل'};
  }
  function analyze(a,tf,asset,externalHigher){
  if(!Array.isArray(a)||a.length<60||!a.every((b,i)=>b.slice(0,5).every(Number.isFinite)&&b.slice(1,5).every(x=>x>0)&&b[2]>=Math.max(b[1],b[3],b[4])&&b[3]<=Math.min(b[1],b[4])&&(!i||b[0]>a[i-1][0])))return {dir:0,reason:'شموع غير كافية أو غير صالحة',groups:[],coverage:0};
