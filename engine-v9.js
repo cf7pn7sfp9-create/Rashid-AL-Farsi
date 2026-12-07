@@ -1,0 +1,28 @@
+/* RASHID AI TRADING V9 — deterministic experimental multi-engine model. */
+window.RashidEngine=(function(){
+ const avg=a=>a.reduce((s,x)=>s+x,0)/a.length, ema=(a,n)=>a.reduce((s,x,i)=>i?s+(x-s)*2/(n+1):x,0), sign=(x,t=0)=>x>t?1:x< -t?-1:0;
+ function rsi(a,n=14){let g=0,l=0;for(let i=1;i<a.length;i++){let d=a[i]-a[i-1];if(i<=n){g+=Math.max(d,0)/n;l+=Math.max(-d,0)/n}else{g=(g*(n-1)+Math.max(d,0))/n;l=(l*(n-1)+Math.max(-d,0))/n}}return l?100-100/(1+g/l):g?100:50}
+ function range(a){return [Math.max(...a.map(x=>x[2])),Math.min(...a.map(x=>x[3]))]}
+ function macd(a){let f=a[0],s=f,z=0;for(const x of a){f+=(x-f)*2/13;s+=(x-s)*2/27;z+=((f-s)-z)*2/10}return [f-s,z,f-s-z]}
+ function volatility(a,n=14){let tr=0,p=0,m=0,adx=0,k=0;for(let i=1;i<a.length;i++){const b=a[i],c=a[i-1],t=Math.max(b[2]-b[3],Math.abs(b[2]-c[4]),Math.abs(b[3]-c[4])),u=b[2]-c[2],d=c[3]-b[3],pp=u>d&&u>0?u:0,mm=d>u&&d>0?d:0;if(i<=n){tr+=t/n;p+=pp/n;m+=mm/n}else{tr=(tr*(n-1)+t)/n;p=(p*(n-1)+pp)/n;m=(m*(n-1)+mm)/n}if(i>=n){const dx=p+m?100*Math.abs(p-m)/(p+m):0;k++;adx=k<=n?adx+dx/n:(adx*(n-1)+dx)/n}}return {atr:tr,adx:k>=n?adx:NaN,diPlus:tr?100*p/tr:0,diMinus:tr?100*m/tr:0}}
+ function aggregate(a,tf){const step=tf*60,mult=tf===5?3:4,sz=step*mult,groups=new Map();for(const b of a){const k=Math.floor(b[0]/sz)*sz;if(!groups.has(k))groups.set(k,[]);groups.get(k).push(b)}return [...groups].filter(([k,b])=>b.length===mult&&b.every((x,i)=>x[0]===k+i*step)).map(([k,b])=>[k,b[0][1],Math.max(...b.map(x=>x[2])),Math.min(...b.map(x=>x[3])),b.at(-1)[4]])}
+ function analyze(a,tf,asset){
+ if(!Array.isArray(a)||a.length<60||!a.every((b,i)=>b.slice(0,5).every(Number.isFinite)&&b.slice(1,5).every(x=>x>0)&&b[2]>=Math.max(b[1],b[3],b[4])&&b[3]<=Math.min(b[1],b[4])&&(!i||b[0]>a[i-1][0])))return {dir:0,reason:'شموع غير كافية أو غير صالحة',groups:[],coverage:0};
+ if(a.slice(-30).some((b,i,x)=>i&&b[0]-x[i-1][0]!==tf*60))return {dir:0,reason:'فجوات في آخر 30 شمعة',groups:[],coverage:0};
+ const cl=a.map(b=>b[4]),p=cl.at(-1),e9=ema(cl,9),e21=ema(cl,21),e50=ema(cl,50),r=rsi(cl),v=volatility(a),atr=v.atr,mc=macd(cl),mid=n=>{const [h,l]=range(a.slice(-n));return (h+l)/2},tenkan=mid(9),kijun=mid(26),spanA=(tenkan+kijun)/2,spanB=mid(52);
+ const [hi,lo]=range(a.slice(-21,-1)),[rh,rl]=range(a.slice(-6)),[ph,pl]=range(a.slice(-11,-6)),mean=avg(cl.slice(-20)),sd=Math.sqrt(avg(cl.slice(-20).map(x=>(x-mean)**2))),ht=aggregate(a,tf),hc=ht.map(b=>b[4]),higher=hc.length>=22&&ht.slice(-22).every((b,i,x)=>!i||b[0]-x[i-1][0]===tf*60*(tf===5?3:4))?sign(ema(hc,9)-ema(hc,21)):null;
+ const trend=sign(sign(e9-e21)+sign(e21-e50)+sign(tenkan-kijun)+sign(p-Math.max(spanA,spanB))*(p>Math.max(spanA,spanB)?1:0)+(p<Math.min(spanA,spanB)?-1:0),1);
+ const momentum=sign((r>50&&r<75?1:r<50&&r>25?-1:0)+sign(mc[2]),0);
+ const structure=sign((rh>ph&&rl>pl?1:rh<ph&&rl<pl?-1:0)+(p>hi?1:p<lo?-1:0));
+ const groups=[{name:'الاتجاه وIchimoku (سحابة غير مزاحة)',vote:trend,w:35},{name:'الزخم RSI / MACD',vote:momentum,w:20},{name:'هيكل السعر / Donchian',vote:structure,w:25}];
+ let vwap=null,rv=null;
+ if(asset==='BTC'&&a.slice(-21).every(b=>Number.isFinite(b[6])&&b[6]>=0)){
+ const day=Math.floor(a.at(-1)[0]/86400),session=a.filter(b=>Math.floor(b[0]/86400)===day&&Number.isFinite(b[6])&&b[6]>=0),total=session.reduce((s,b)=>s+b[6],0),base=avg(a.slice(-21,-1).map(b=>b[6]));
+ if(total>0&&base>0){vwap=session.reduce((s,b)=>s+(b[2]+b[3]+b[4])/3*b[6],0)/total;rv=a.at(-1)[6]/base;let pressure=a.slice(-10).reduce((s,b,i,x)=>i?s+sign(b[4]-x[i-1][4])*b[6]:s,0);groups.push({name:'VWAP (البيانات المتاحة) / حجم Kraken',vote:sign(sign(p-vwap)+sign(pressure)),w:20})}
+ }
+ const coverage=groups.reduce((s,g)=>s+g.w,0),score=groups.reduce((s,g)=>s+g.vote*g.w,0)/coverage*100,alignment=sign(score),reason=!(atr>0)?'ATR غير صالح':higher===null?'بيانات الفريم الأعلى غير كافية':v.adx<20?'سوق ضعيف الاتجاه ADX < 20':Math.abs(score)<65?'اتفاق المحركات غير كافٍ':higher!==alignment?'الفريم الأعلى لا يؤكد الاتجاه':r>=75&&alignment===1||r<=25&&alignment===-1?'زخم متطرف':null;
+ return {dir:reason?0:alignment,reason:reason||'اتفاق المحركات والفريم الأعلى',groups,score,coverage,higher,r,e9,e21,e50,atr,adx:v.adx,macd:mc[2],tenkan,kijun,spanA,spanB,hi,lo,bbUpper:mean+2*sd,bbLower:mean-2*sd,vwap,rv};
+ }
+ function selfTest(){let base=1700000100;const make=(d)=>Array.from({length:240},(_,i)=>{let c=100+d*i*.1+Math.sin(i*.65)*.4;return [base+i*300,c,c+.2,c-.2,c,0,10+i%3]});let up=analyze(make(1),5,'BTC'),down=analyze(make(-1),5,'BTC'),bad=make(1);bad[235][0]+=30;let gap=analyze(bad,5,'BTC'),gold=analyze(make(1),5,'XAU');return {up:up.score,down:down.score,upDirection:up.dir,downDirection:down.dir,gapBlocked:gap.dir===0&&gap.coverage===0,goldNoVolume:gold.coverage===80,btcVolume:up.coverage===100,finite:[up.atr,up.adx,up.score].every(Number.isFinite),insufficientBlocked:analyze([],5,'BTC').dir===0}}
+ return {analyze,selfTest};
+})();
