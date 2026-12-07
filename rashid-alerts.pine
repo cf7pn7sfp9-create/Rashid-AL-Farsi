@@ -1,0 +1,20 @@
+//@version=6
+indicator("RASHID AI TRADING V6 - DEMO", overlay=true)
+fast = ta.ema(close, 9)
+slow = ta.ema(close, 21)
+rsi = ta.rsi(close, 14)
+atr = ta.atr(14)
+validTF = timeframe.isminutes and (timeframe.multiplier == 5 or timeframe.multiplier == 15)
+dir = validTF and not na(atr) and atr > 0 ? (fast > slow and rsi > 50 and rsi < 70 ? 1 : fast < slow and rsi > 30 and rsi < 50 ? -1 : 0) : 0
+buy = barstate.isconfirmed and dir == 1 and nz(dir[1]) != 1
+sell = barstate.isconfirmed and dir == -1 and nz(dir[1]) != -1
+plot(fast, "EMA 9", color=color.aqua)
+plot(slow, "EMA 21", color=color.orange)
+plotshape(buy, title="BUY demo", style=shape.labelup, location=location.belowbar, color=color.green, text="BUY", textcolor=color.white)
+plotshape(sell, title="SELL demo", style=shape.labeldown, location=location.abovebar, color=color.red, text="SELL", textcolor=color.white)
+if buy or sell
+    stop = close - dir * 1.5 * atr
+    target = close + dir * 3 * atr
+    if stop > 0 and target > 0
+        msg = "DEMO | " + syminfo.tickerid + " | " + timeframe.period + " | " + (buy ? "BUY" : "SELL") + " | Entry ref " + str.tostring(close, format.mintick) + " | SL " + str.tostring(stop, format.mintick) + " | TP " + str.tostring(target, format.mintick)
+        alert(msg, alert.freq_once_per_bar_close)
