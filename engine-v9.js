@@ -11,11 +11,17 @@ window.RashidEngine=(function(){
  const nyClock=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',hour:'2-digit',hourCycle:'h23'});
  function closedSlot(t){const p=Object.fromEntries(nyClock.formatToParts(new Date(t*1000)).map(x=>[x.type,x.value]));const h=Number(p.hour);return p.weekday==='Sat'||p.weekday==='Fri'&&h>=17||p.weekday==='Sun'&&h<18||h===17;}
  function continuous(a,step,allowSession=false){for(let i=1;i<a.length;i++){const d=a[i][0]-a[i-1][0];if(d===step)continue;if(!allowSession||d<=0||d%step||d>3*86400)return false;for(let t=a[i-1][0]+step;t<a[i][0];t+=step)if(!closedSlot(t))return false;}return true;}
- function higherGold(bars,tf,cutoff){const step=tf===5?900:3600;if(!Array.isArray(bars))return null;
- const b=bars.filter(x=>x[0]+step<=cutoff);if(b.length<22||!b.every((x,i)=>x.slice(0,5).every(Number.isFinite)&&x.slice(1,5).every(v=>v>0)&&x[2]>=Math.max(x[1],x[3],x[4])&&x[3]<=Math.min(x[1],x[4])&&x[0]%step===0&&(!i||x[0]>b[i-1][0])))return null;
- const recent=b.slice(-22);if(!continuous(recent,step,true)||cutoff-(b.at(-1)[0]+step)>=step)return null;
- const c=b.map(x=>x[4]);return sign(ema(c,9)-ema(c,21));}
-
+ function higherCheck(bars,tf,cutoff){const step=tf===5?900:3600;
+ if(!Array.isArray(bars))return {dir:null,why:'لم تصل شموع الفريم الأعلى'};
+ const b=bars.filter(x=>x[0]+step<=cutoff);
+ if(b.length<22)return {dir:null,why:'عدد الشموع المغلقة '+b.length+' / 22'};
+ if(!b.every((x,i)=>x.slice(0,5).every(Number.isFinite)&&x.slice(1,5).every(v=>v>0)&&x[2]>=Math.max(x[1],x[3],x[4])&&x[3]<=Math.min(x[1],x[4])&&x[0]%step===0&&(!i||x[0]>b[i-1][0])))return {dir:null,why:'توقيت أو قيم شموع الفريم الأعلى غير صالحة'};
+ if(cutoff-(b.at(-1)[0]+step)>=step)return {dir:null,why:'آخر شمعة للفريم الأعلى قديمة'};
+ if(!continuous(b.slice(-22),step,true))return {dir:null,why:'فجوة غير مفسرة في آخر 22 شمعة للفريم الأعلى'};
+ const c=b.map(x=>x[4]);return {dir:sign(ema(c,9)-ema(c,21)),why:'مؤكد'};
+ }
+ function higherGold(bars,tf,cutoff){return higherCheck(bars,tf,cutoff).dir;}
+ function chooseHigher(bars,aggregated,tf,cutoff){const direct=higherCheck(bars,tf,cutoff);if(direct.dir!==null)return {...direct,source:'مباشر'};const fallback=higherCheck(aggregated,tf,cutoff);return fallback.dir!==null?{...fallback,source:'تجميع شموع مغلقة',directReason:direct.why}:{dir:null,why:direct.why+'؛ البديل: '+fallback.why,source:'غير متاح'};}
  // Experimental gold-only vetoes. Closed OHLC bars only; no claim of order-flow visibility.
  function goldGuard(a,dir,tf){
    const last=a.at(-1),prev=a.at(-2),hist=a.slice(-13),cl=hist.map(b=>b[4]);
@@ -47,7 +53,7 @@ window.RashidEngine=(function(){
  if(!Array.isArray(a)||a.length<60||!a.every((b,i)=>b.slice(0,5).every(Number.isFinite)&&b.slice(1,5).every(x=>x>0)&&b[2]>=Math.max(b[1],b[3],b[4])&&b[3]<=Math.min(b[1],b[4])&&(!i||b[0]>a[i-1][0])))return {dir:0,reason:'شموع غير كافية أو غير صالحة',groups:[],coverage:0};
  if(!continuous(a.slice(-30),tf*60,asset==='XAU'))return {dir:0,reason:'فجوات في آخر 30 شمعة',groups:[],coverage:0};
  const cl=a.map(b=>b[4]),p=cl.at(-1),e9=ema(cl,9),e21=ema(cl,21),e50=ema(cl,50),r=rsi(cl),v=volatility(a),atr=v.atr,mc=macd(cl),mid=n=>{const [h,l]=range(a.slice(-n));return (h+l)/2},tenkan=mid(9),kijun=mid(26),spanA=(tenkan+kijun)/2,spanB=mid(52);
- const [hi,lo]=range(a.slice(-21,-1)),[rh,rl]=range(a.slice(-6)),[ph,pl]=range(a.slice(-11,-6)),mean=avg(cl.slice(-20)),sd=Math.sqrt(avg(cl.slice(-20).map(x=>(x-mean)**2))),ht=aggregate(a,tf),hc=ht.map(b=>b[4]),higher=asset==='XAU'&&externalHigher!==undefined?higherGold(externalHigher,tf,a.at(-1)[0]+tf*60):hc.length>=22&&ht.slice(-22).every((b,i,x)=>!i||b[0]-x[i-1][0]===tf*60*(tf===5?3:4))?sign(ema(hc,9)-ema(hc,21)):null;
+ const [hi,lo]=range(a.slice(-21,-1)),[rh,rl]=range(a.slice(-6)),[ph,pl]=range(a.slice(-11,-6)),mean=avg(cl.slice(-20)),sd=Math.sqrt(avg(cl.slice(-20).map(x=>(x-mean)**2))),ht=aggregate(a,tf),hc=ht.map(b=>b[4]),hcCheck=asset==='XAU'?chooseHigher(externalHigher,ht,tf,a.at(-1)[0]+tf*60):null,higher=asset==='XAU'?hcCheck.dir:hc.length>=22&&ht.slice(-22).every((b,i,x)=>!i||b[0]-x[i-1][0]===tf*60*(tf===5?3:4))?sign(ema(hc,9)-ema(hc,21)):null;
  const trend=sign(sign(e9-e21)+sign(e21-e50)+sign(tenkan-kijun)+sign(p-Math.max(spanA,spanB))*(p>Math.max(spanA,spanB)?1:0)+(p<Math.min(spanA,spanB)?-1:0),1);
  const momentum=sign((r>50&&r<75?1:r<50&&r>25?-1:0)+sign(mc[2]),0);
  const structure=sign((rh>ph&&rl>pl?1:rh<ph&&rl<pl?-1:0)+(p>hi?1:p<lo?-1:0));
@@ -57,12 +63,14 @@ window.RashidEngine=(function(){
  const day=Math.floor(a.at(-1)[0]/86400),session=a.filter(b=>Math.floor(b[0]/86400)===day&&Number.isFinite(b[6])&&b[6]>=0),total=session.reduce((s,b)=>s+b[6],0),base=avg(a.slice(-21,-1).map(b=>b[6]));
  if(total>0&&base>0){vwap=session.reduce((s,b)=>s+(b[2]+b[3]+b[4])/3*b[6],0)/total;rv=a.at(-1)[6]/base;let pressure=a.slice(-10).reduce((s,b,i,x)=>i?s+sign(b[4]-x[i-1][4])*b[6]:s,0);groups.push({name:'VWAP (البيانات المتاحة) / حجم Kraken',vote:sign(sign(p-vwap)+sign(pressure)),w:20})}
  }
- const coverage=groups.reduce((s,g)=>s+g.w,0),score=groups.reduce((s,g)=>s+g.vote*g.w,0)/coverage*100,alignment=sign(score),reason=!(atr>0)?'ATR غير صالح':higher===null?'بيانات الفريم الأعلى غير كافية':(!Number.isFinite(v.adx)||v.adx<20)?'سوق ضعيف الاتجاه ADX < 20':Math.abs(score)<65?'اتفاق المحركات غير كافٍ':higher!==alignment?'الفريم الأعلى لا يؤكد الاتجاه':r>=75&&alignment===1||r<=25&&alignment===-1?'زخم متطرف':null;
+ const coverage=groups.reduce((s,g)=>s+g.w,0),score=groups.reduce((s,g)=>s+g.vote*g.w,0)/coverage*100,alignment=sign(score),reason=!(atr>0)?'ATR غير صالح':higher===null?(hcCheck?.why||'بيانات الفريم الأعلى غير كافية'):(!Number.isFinite(v.adx)||v.adx<20)?'سوق ضعيف الاتجاه ADX < 20':Math.abs(score)<65?'اتفاق المحركات غير كافٍ':higher!==alignment?'الفريم الأعلى لا يؤكد الاتجاه':r>=75&&alignment===1||r<=25&&alignment===-1?'زخم متطرف':null;
  const guard=asset==='XAU'?goldGuard(a,alignment,tf):null,finalReason=reason||guard?.reason;
+ if(hcCheck)groups.push({name:'الفريم الأعلى: '+hcCheck.source+(hcCheck.directReason?' ('+hcCheck.directReason+')':''),vote:hcCheck.dir||0,w:0});
  if(guard){groups.push({name:'كفاءة الحركة '+Math.round(guard.er*100)+'% (فلتر مستقل)',vote:0,w:0},{name:'نطاق الشمعة / ATR السابق '+guard.shock.toFixed(2)+'x',vote:0,w:0},{name:guard.sweepUp||guard.sweepDown?'اختراق محتمل كاذب — فحص السعر فقط':'لا اختراق فاشل ظاهر في آخر شمعة',vote:0,w:0});}
  return {dir:finalReason?0:alignment,reason:finalReason||'اتفاق المحركات والفريم الأعلى',guard,groups,score,coverage,higher,r,e9,e21,e50,atr,adx:v.adx,macd:mc[2],tenkan,kijun,spanA,spanB,hi,lo,bbUpper:mean+2*sd,bbLower:mean-2*sd,vwap,rv};
  }
  function selfTest(){let base=1700000100;const make=(d)=>Array.from({length:240},(_,i)=>{let c=100+d*i*.1+Math.sin(i*.65)*.4;return [base+i*300,c,c+.2,c-.2,c,0,10+i%3]});let up=analyze(make(1),5,'BTC'),down=analyze(make(-1),5,'BTC'),bad=make(1);bad[235][0]+=30;let gap=analyze(bad,5,'BTC'),gold=analyze(make(1),5,'XAU');return {up:up.score,down:down.score,upDirection:up.dir,downDirection:down.dir,gapBlocked:gap.dir===0&&gap.coverage===0,goldNoVolume:gold.coverage===80,btcVolume:up.coverage===100,finite:[up.atr,up.adx,up.score].every(Number.isFinite),insufficientBlocked:analyze([],5,'BTC').dir===0}}
  function sessionTest(){const start=Date.parse('2026-12-03T12:00:00Z')/1000,all=Array.from({length:96},(_,i)=>{let t=start+i*3600,c=100+i*.1;return [t,c,c+.2,c-.2,c]}).filter(b=>!closedSlot(b[0]));const cutoff=all.at(-1)[0]+3600,broken=all.filter((b,i)=>i!==all.length-3),future=all.concat([[cutoff,1000,1001,999,1000]]);return {weekendAllowed:higherGold(all,15,cutoff)===1,unexpectedGapBlocked:higherGold(broken,15,cutoff)===null,staleBlocked:higherGold(all,15,cutoff+3600)===null,futureExcluded:higherGold(future,15,cutoff)===higherGold(all,15,cutoff),missingBlocked:higherGold([],15,cutoff)===null};}
- return {analyze,selfTest,sessionTest,goldGuardTest};
+ function higherFallbackTest(){const start=Date.parse('2026-12-07T00:00:00Z')/1000,b=Array.from({length:26},(_,i)=>[start+i*900,100+i,101+i,99+i,100+i]),cutoff=start+26*900;const broken=b.filter((_,i)=>i!==20);return {directPreferred:chooseHigher(b,b,5,cutoff).source==='مباشر',fallbackAccepted:chooseHigher([],b,5,cutoff).dir===1,brokenBlocked:chooseHigher([],broken,5,cutoff).dir===null,staleBlocked:chooseHigher([],b,5,cutoff+900).dir===null,futureExcluded:chooseHigher([],b.concat([[cutoff,1,2,.5,1]]),5,cutoff).dir===1};}
+ return {analyze,selfTest,sessionTest,goldGuardTest,higherFallbackTest};
 })();
